@@ -283,11 +283,16 @@ class Ledger:
         signer_ok = receipt.public_key in self.trusted_public_keys() and (
             receipt.pq_public_key is None or receipt.pq_public_key in self.trusted_pq_public_keys()
         )
+        pq_fields = (receipt.pq_algorithm, receipt.pq_public_key, receipt.pq_signature)
+        pq_complete = (all(value is None for value in pq_fields)
+                       or (receipt.pq_algorithm == "ml-dsa-65" and all(pq_fields)))
         return {
             "event_hash": sha256(canonical_json(event)) == receipt.event_hash,
             "chain_root": sha256(receipt.previous_root + ":" + receipt.event_hash) == receipt.chain_root,
             "signature": Signer.verify(receipt.public_key, receipt.chain_root, receipt.signature),
-            "pq_signature": Signer.verify_pq(receipt.pq_public_key, receipt.chain_root, receipt.pq_signature),
+            "pq_signature": pq_complete and Signer.verify_pq(
+                receipt.pq_public_key, receipt.chain_root, receipt.pq_signature
+            ),
             "signer_key": signer_ok,
         }
 

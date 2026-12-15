@@ -35,7 +35,7 @@ class AttestedMemoryError(Exception):
 
 
 class IntegrityError(AttestedMemoryError):
-    """A memory's content does not hash to the content_hash the service reported."""
+    """A memory failed a local content or signed lineage check."""
 
 
 def content_hash(content: str) -> str:

@@ -48,3 +48,32 @@ def test_memory_truth_and_provenance_share_one_object(approved_memory, tmp_path)
     assert final.provenance.receipt_id == verified_receipt.id
     assert verified_receipt.previous_root == created_receipt.chain_root
     assert provenance.verify(verified_receipt.id).valid is True
+
+
+def test_rejected_verification_removes_unit_from_default_catalog(approved_memory, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import memory_market.app as app
+
+    market = MemoryStore(str(tmp_path / "market.sqlite3"))
+    unit = approved_memory(market, MemoryCreate(title="Visible", content="one", visibility="public"), "agent:owner")
+    monkeypatch.setenv("AIFACTORY_DEV", "1")
+    monkeypatch.setenv("MEMORY_MARKET_API_KEY", "fixture-key")
+    monkeypatch.setattr(app, "store", lambda: market)
+
+    def evaluate(self, memory, request):
+        pack = verify(VerifyRequest(memory_id=memory.id, **request.model_dump(mode="json")))
+        return pack.result.model_dump(mode="json")
+
+    monkeypatch.setattr(app.TrustClients, "verify", evaluate)
+    monkeypatch.setattr(app.TrustClients, "attest", lambda *args: None)
+    client = TestClient(app.app)
+    assert client.get("/v1/catalog").json()["total"] == 1
+    response = client.post(
+        f"/v1/memories/{unit.id}/verify",
+        headers={"Authorization": "Bearer fixture-key", "X-Actor-ID": unit.owner_id},
+        json={"claim": "one", "evidence": [{"source_uri": "urn:test:negative",
+              "excerpt_hash": "sha256:" + "1" * 64, "stance": "refutes", "quality": 0.9}]},
+    )
+    assert response.status_code == 200 and response.json()["truth"]["status"] == "rejected"
+    assert client.get("/v1/catalog").json()["total"] == 0
+    assert client.get("/v1/catalog?truth=rejected").json()["items"][0]["id"] == unit.id

@@ -80,7 +80,7 @@ def test_hub_write_is_attested_only_after_approval(market):
 
         def attest(self, unit, event_type, actor_id, metadata=None):
             calls.append((unit.id, event_type, actor_id))
-            return {"id": "rcpt_hub", "chain_root": "a" * 64}
+            return None if len(calls) == 1 else {"id": "rcpt_hub", "chain_root": "a" * 64}
 
     result = _invoke("memory.write@v1", {"title": "hub note", "content": "written via the hub"},
                      {"X-AIMarket-Buyer-Ref": ALICE})
@@ -88,8 +88,11 @@ def test_hub_write_is_attested_only_after_approval(market):
     assert reconcile(market, Clients())["unattested"] == 0
     assert calls == []
     market.review(result["id"], "approved", "operator:fixture")
+    assert reconcile(market, Clients())["failed"] == 1
+    assert market.get_unchecked(result["id"]).provenance.status == "unattested"
     assert reconcile(market, Clients())["attested"] == 1
-    assert calls == [(result["id"], "created", "aimarket:" + ALICE)]
+    assert calls == [(result["id"], "created", "aimarket:" + ALICE)] * 2
+    assert reconcile(market, Clients())["unattested"] == 0
     assert market.get_unchecked(result["id"]).provenance.receipt_id == "rcpt_hub"
 
 

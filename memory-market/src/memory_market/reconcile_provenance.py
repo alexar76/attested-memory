@@ -36,6 +36,7 @@ from pathlib import Path
 
 from .clients import TrustClients
 from .config import get_settings
+from .store import content_hash
 
 
 HEADS_FORMAT = "attested-memory-heads-v1"
@@ -97,7 +98,9 @@ def check(store, clients: TrustClients, *, page: int = 200,
                 head = lineage["receipts"][-1]
                 confirmed = (verdict if head["id"] == unit.provenance.receipt_id
                              else clients.verify_receipt(head["id"]))
-                if confirmed and confirmed.get("valid") and confirmed.get("checks", {}).get("full_lineage"):
+                if (confirmed and confirmed.get("receipt_id") == head["id"]
+                        and confirmed.get("valid") is True
+                        and confirmed.get("checks", {}).get("full_lineage") is True):
                     observed_heads[unit.id] = {"receipt_id": head["id"], "chain_root": head["chain_root"]}
                 else:
                     problem = "could not verify the observed head for export"
@@ -113,16 +116,30 @@ def _mismatch(unit, lineage: dict, verdict: dict | None) -> str | None:
     receipt_id, root = unit.provenance.receipt_id, unit.provenance.lineage_root
     if not receipt_id or not root:
         return "attested here without a receipt id or chain root"
-    in_chain = [r for r in lineage.get("receipts") or [] if r.get("id") == receipt_id]
+    receipts = lineage.get("receipts") or []
+    if lineage.get("memory_id") != unit.id or any(r.get("memory_id") != unit.id for r in receipts):
+        return "the ledger returned a different memory"
+    in_chain = [r for r in receipts if r.get("id") == receipt_id]
     if not in_chain:
         return "the recorded receipt is no longer in the ledger chain"
     if in_chain[0].get("chain_root") != root:
         return "the receipt's chain root differs from the one the ledger returned on append"
-    if not (verdict or {}).get("valid"):
+    if (verdict or {}).get("receipt_id") != receipt_id:
+        return "the ledger verified a different receipt"
+    if verdict.get("valid") is not True:
         failed = sorted(k for k, ok in ((verdict or {}).get("checks") or {}).items() if not ok)
         return "the ledger does not verify the receipt: " + (", ".join(failed) or "invalid")
-    if not verdict.get("checks", {}).get("full_lineage"):
+    if verdict.get("checks", {}).get("full_lineage") is not True:
         return "the ledger did not verify the full lineage"
+    if lineage.get("chain_root") != receipts[-1].get("chain_root"):
+        return "the returned lineage has an inconsistent head"
+    if content_hash(unit.content) != unit.content_hash:
+        return "the stored text does not match its content hash"
+    # A payment may precede creation and a verification can replace the market's
+    # pointer. Neither event is the owner's signed creation record.
+    if not any(r.get("event_type") == "created" and r.get("actor_id") == unit.owner_id
+               and r.get("content_hash") == unit.content_hash for r in receipts):
+        return "no verified creation matches the stored owner and content"
     return None
 
 

@@ -228,3 +228,84 @@ def test_a_payment_receipt_before_the_creation_receipt_leaves_the_unit_for_recon
     assert reconcile(store, clients) == {"unattested": 1, "linked": 0, "attested": 1, "failed": 0}
     assert [r.event_type for r in ledger.lineage(unit.id).receipts] == ["shared", "created"]
     assert check(store, clients)["matching"] == 1
+
+
+@pytest.mark.parametrize("change", ["text", "text_and_hash", "owner"])
+def test_checkpoint_requires_the_signed_creation_to_match_the_stored_unit(approved_memory, pair, change):
+    from memory_market.store import content_hash
+
+    store, _, clients = pair
+    unit = approved_memory(store, MemoryCreate(title="test", content="one"), "agent:owner")
+    reconcile(store, clients)
+    later = clients.attest(unit, "verified", "truth-layer")
+    store.set_provenance(unit.id, later["id"], later["chain_root"], created=False)
+    assert check(store, clients)["matching"] == 1
+    with store.connection:
+        if change == "owner":
+            store.connection.execute("UPDATE memories SET owner_id=? WHERE id=?", ("agent:other", unit.id))
+        else:
+            digest = content_hash("two") if change == "text_and_hash" else unit.content_hash
+            store.connection.execute("UPDATE memories SET content=?, content_hash=? WHERE id=?", ("two", digest, unit.id))
+    export = {}
+    result = check(store, clients, observed_heads=export)
+    assert result["matching"] == 0 and result["mismatched"][0]["memory_id"] == unit.id
+    assert export == {}
+
+
+def test_missing_middle_receipt_prevents_export(approved_memory, pair):
+    store, ledger, clients = pair
+    unit = approved_memory(store, MemoryCreate(title="test", content="one"), "agent:owner")
+    reconcile(store, clients)
+    middle = clients.attest(unit, "verified", "truth-layer")
+    clients.attest(unit, "verified", "truth-layer")
+    with ledger.connection:
+        ledger.connection.execute("DELETE FROM receipts WHERE id=?", (middle["id"],))
+    export = {}
+    assert check(store, clients, observed_heads=export)["mismatched"]
+    assert export == {}
+
+
+def test_offline_client_checks_real_hybrid_receipts_and_prior_head(approved_memory, tmp_path, monkeypatch):
+    from copy import deepcopy
+    from attested_memory import IntegrityError, content_hash, verify_lineage
+
+    monkeypatch.setenv("ATTESTED_PQC_ENABLED", "1")
+    monkeypatch.setenv("ATTESTED_PQC_REQUIRE", "1")
+    signer = Signer(str(tmp_path / "hybrid.pem"))
+    ledger = Ledger(str(tmp_path / "ledger.sqlite3"), signer)
+    clients = LedgerClients(ledger)
+    store = MemoryStore(str(tmp_path / "market.sqlite3"))
+    unit = approved_memory(store, MemoryCreate(title="test", content="Привет 🌍"), "agent:owner")
+    reconcile(store, clients)
+    record = store.get_unchecked(unit.id).model_dump(mode="json")
+    keys = {signer.public_key: signer.pq_public_key}
+    first = clients.lineage(unit.id)
+    previous = verify_lineage(record, first, memory_id=unit.id, trusted_keys=keys)
+    later = clients.attest(unit, "verified", "truth-layer", {"label": "привет"})
+    complete = clients.lineage(unit.id)
+    head = verify_lineage(record, complete, memory_id=unit.id, trusted_keys=keys, retained_root=previous)
+    assert head == later["chain_root"]
+    with pytest.raises(IntegrityError, match="retained"):
+        verify_lineage(record, first, memory_id=unit.id, trusted_keys=keys, retained_root=head)
+    with pytest.raises(IntegrityError, match="untrusted"):
+        verify_lineage(record, complete, memory_id=unit.id, trusted_keys={})
+    with pytest.raises(IntegrityError, match="unexpected memory"):
+        verify_lineage(record, complete, memory_id="other", trusted_keys=keys)
+    for change in ({"content": "other", "content_hash": content_hash("other")}, {"owner_id": "other"},
+                   {"provenance": {**record["provenance"], "lineage_root": head}}):
+        with pytest.raises(IntegrityError):
+            verify_lineage({**record, **change}, complete, memory_id=unit.id, trusted_keys=keys)
+    for field in ("signature", "pq_signature", "pq_algorithm", "pq_public_key",
+                  "metadata", "previous_root", "event_hash", "memory_id"):
+        altered = deepcopy(complete)
+        row = altered["receipts"][-1]
+        if field in ("signature", "pq_signature"):
+            row[field] = ("B" if row[field][0] == "A" else "A") + row[field][1:]
+        else:
+            row[field] = None
+        with pytest.raises(IntegrityError):
+            verify_lineage(record, altered, memory_id=unit.id, trusted_keys=keys)
+
+    with ledger.connection:
+        ledger.connection.execute("UPDATE receipts SET pq_algorithm=NULL WHERE id=?", (later["id"],))
+    assert not ledger.verify(later["id"], full_chain=True).valid

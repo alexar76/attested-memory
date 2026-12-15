@@ -34,7 +34,35 @@ What is checked where:
 |---|---|
 | your identity (`did:actor:` + SHA-256 of your public key) and a one-time signed proof per request | client signs, server verifies |
 | the text of a memory matches its `content_hash` | **this client** |
-| `truth` (supported / contested / rejected) and `provenance` (attested receipt) | reported by the hub |
+| `truth` and `provenance` in a normal read | reported by the hub |
+| content, owner and hybrid receipt chain when you call `verify_lineage` | this client, offline |
+
+### Verify a saved lineage (source checkout, unreleased)
+
+Use the full unit returned by a read and the result object of `lineage.get@v1`
+for the requested memory. Obtain the ledger's public key pair through an
+independently authenticated channel. The field names in the ledger's
+`/.well-known/ai-market.json` are `signer_public_key` and `pq_public_key`.
+Pin these in advance. Never populate the mapping from the receipts under review.
+
+```python
+from attested_memory import verify_lineage
+
+head = verify_lineage(
+    unit, lineage, memory_id=requested_id,
+    trusted_keys={ed25519_public_key: ml_dsa_65_public_key},
+    retained_root=previous_head,
+)
+```
+
+Set `previous_head` to `None` only for an intentional first observation. Save
+the returned root per memory outside the service after success. Include earlier
+trusted pairs when keys rotate. A missing prior root, a missing signature,
+an unsupported ML-DSA-65 backend or a failed check raises `IntegrityError`.
+The verifier checks every link from genesis, the market's receipt pointer and
+the creation event for the owner's ID and content hash. The ledger signs the
+event. It does not certify the truth of the text, the latest possible head,
+or fields such as the unit title and tags.
 
 Actor proof v2 binds the recipient audience, method, final path, ordered query
 pairs and SHA-256 of the exact body bytes. A captured proof cannot authorize a
