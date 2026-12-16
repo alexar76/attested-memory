@@ -16,7 +16,7 @@ This MVP binds published Compose ports to loopback and is not ready for direct I
 - Provenance appends lock a per-memory chain head in PostgreSQL, preventing two workers from creating competing successors.
 - Memory Market records successful owner-managed grant and revoke events in the same transaction as each change. The events stay in the market database and carry the owner and grantee ids. The shared database administrator can modify those records.
 - Reconciliation rehashes the market text and requires a creation event for its owner and content in the verified chain. A payment or evidence receipt can become the market pointer without replacing this requirement.
-- The [hourly check](production-postgres.md) compares against a host-retained checkpoint once installed and initialized. The bundled database shares one administrator. Protect a copy under separate administration to detect rollback of the host itself. Buyers can also [verify a saved lineage offline](../clients/python/README.md#verify-a-saved-lineage-source-checkout-unreleased) with pinned ledger keys and a retained root.
+- The [hourly check](production-postgres.md) compares against a host-retained checkpoint once installed and initialized. The bundled database shares one administrator. Protect a copy under separate administration to detect rollback of the host itself. Buyers can also [verify a saved lineage offline](../clients/python/README.md#verify-a-saved-lineage-040) with pinned ledger keys and a retained root.
 
 ## Post-quantum policy
 

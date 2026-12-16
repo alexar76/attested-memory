@@ -37,7 +37,7 @@ What is checked where:
 | `truth` and `provenance` in a normal read | reported by the hub |
 | content, owner and hybrid receipt chain when you call `verify_lineage` | this client, offline |
 
-### Verify a saved lineage (source checkout, unreleased)
+### Verify a saved lineage (0.4.0+)
 
 Use the full unit returned by a read and the result object of `lineage.get@v1`
 for the requested memory. Obtain the ledger's public key pair through an

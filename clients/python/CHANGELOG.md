@@ -2,7 +2,7 @@
 
 Notable changes to the `attested-memory` Python client. Earlier releases: the git history.
 
-## Unreleased
+## 0.4.0 — 2026-12-15
 
 - `verify_lineage` checks a complete hybrid receipt chain offline using caller-pinned key pairs.
   Supply a previously verified root to require continuity across reads.
