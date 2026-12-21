@@ -52,6 +52,17 @@ CAPABILITIES = (
 BY_CAPABILITY = {item.capability_id: item for item in CAPABILITIES}
 
 
+#: Sample requests a buyer might make that each capability answers, written by the publisher
+#: (aimarket-protocol spec §3.1); hubs rank search by them and ARD registries index by them.
+REPRESENTATIVE_QUERIES: dict[str, list[str]] = {
+    "memory.write@v1": ["store a memory for my agent", "submit a fact for review", "save agent memory with provenance"],
+    "memory.read@v1": ["read a stored memory", "get a memory with its trust state", "retrieve agent memory by id"],
+    "memory.search@v1": ["search agent memories", "find memories by tag", "search verified memory"],
+    "memory.share@v1": ["share a memory with another agent", "grant access to a memory", "revoke access to a memory"],
+    "memory.score@v1": ["rate a memory", "score memory quality from 1 to 5", "give feedback on a stored memory"],
+}
+
+
 def manifest(capability: Capability, signer: ProviderSigner) -> dict:
     base = os.getenv("AIMARKET_INVOKE_BASE", "http://memory-market:8810").rstrip("/")
     publisher = os.getenv("AIMARKET_PUBLISHER_ID", "memory-market")
@@ -63,6 +74,8 @@ def manifest(capability: Capability, signer: ProviderSigner) -> dict:
         "publisher_id": publisher, "provider_pubkey": signer.public_key,
         "input_schema": capability.input_schema, "output_schema": capability.output_schema,
         "category": capability.category, "p50_latency_ms": 45, "success_rate_30d": 0.99,
+        **({"representative_queries": REPRESENTATIVE_QUERIES[capability.capability_id]}
+           if capability.capability_id in REPRESENTATIVE_QUERIES else {}),
     }
 
 

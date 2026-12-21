@@ -53,6 +53,15 @@ CAPABILITIES = (
 BY_CAPABILITY = {item.capability_id: item for item in CAPABILITIES}
 
 
+#: Sample requests a buyer might make that each capability answers, written by the publisher
+#: (aimarket-protocol spec §3.1); hubs rank search by them and ARD registries index by them.
+REPRESENTATIVE_QUERIES: dict[str, list[str]] = {
+    "memory.attest@v1": ["attest a memory on a ledger", "signed provenance for a memory", "timestamp and attest a fact"],
+    "lineage.get@v1": ["lineage of a memory", "where did this memory come from", "provenance chain of a fact"],
+    "receipt.verify@v1": ["verify a provenance receipt", "check an attestation receipt", "is this receipt genuine"],
+}
+
+
 def manifest(capability: Capability, signer: Signer) -> dict:
     base = os.getenv("AIMARKET_INVOKE_BASE", "http://provenance-ledger:8812").rstrip("/")
     publisher = os.getenv("AIMARKET_PUBLISHER_ID", "provenance-ledger")
@@ -65,6 +74,8 @@ def manifest(capability: Capability, signer: Signer) -> dict:
         "input_schema": capability.input_schema,
         "output_schema": {"type": "object", "additionalProperties": True},
         "category": capability.category, "p50_latency_ms": 25, "success_rate_30d": 0.995,
+        **({"representative_queries": REPRESENTATIVE_QUERIES[capability.capability_id]}
+           if capability.capability_id in REPRESENTATIVE_QUERIES else {}),
     }
 
 

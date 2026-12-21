@@ -43,6 +43,16 @@ def payout_address() -> str:
     return value if re.fullmatch(r"0x[0-9a-fA-F]{40}", value) else ""
 
 
+#: Sample requests a buyer might make that each capability answers, written by the publisher
+#: (aimarket-protocol spec §3.1); hubs rank search by them and ARD registries index by them.
+REPRESENTATIVE_QUERIES: dict[str, list[str]] = {
+    "memory.verify@v1": ["verify a memory against evidence", "evidence pack for a claim in memory", "bind a claim to weighted evidence"],
+    "claim.check@v1": ["is this claim supported by the evidence", "weigh evidence for and against a claim", "fact check a claim with sources"],
+    "contradiction.scan@v1": ["do these statements contradict each other", "find conflicts between statements", "scan text for contradictions"],
+    "evidence.pack@v1": ["read an evidence pack", "get evidence by pack id", "content-addressed evidence bundle"],
+}
+
+
 def manifest(capability: Capability, signer: ProviderSigner) -> dict:
     base = os.getenv("AIMARKET_INVOKE_BASE", "http://truth-layer:8811").rstrip("/")
     publisher = os.getenv("AIMARKET_PUBLISHER_ID", "truth-layer")
@@ -56,6 +66,8 @@ def manifest(capability: Capability, signer: ProviderSigner) -> dict:
         "input_schema": capability.input_schema,
         "output_schema": {"type": "object", "additionalProperties": True},
         "category": capability.category, "p50_latency_ms": 35, "success_rate_30d": 0.99,
+        **({"representative_queries": REPRESENTATIVE_QUERIES[capability.capability_id]}
+           if capability.capability_id in REPRESENTATIVE_QUERIES else {}),
         **({"payout_address": payout} if payout else {}),
     }
 
