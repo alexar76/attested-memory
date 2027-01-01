@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 
 import httpx
 
+from pydantic import BaseModel
+
+from .models import Grant, MemoryUnit, ScoreResult
 from .signing import ProviderSigner
 
 
@@ -29,6 +32,20 @@ TEMPORAL_QUERY = {
     "valid_at": {"type": "string", "format": "date-time", "description": "When the fact was valid."},
     "known_at": {"type": "string", "format": "date-time", "description": "When the system knew it."},
 }
+
+def answer_schema(model: type[BaseModel]) -> dict:
+    """What an answer made with ``model.model_dump`` carries: every field of the model, always. Flat, with plain types
+    only, because a buyer's checker (JobCheck) refuses ``$ref`` and ``format``; ``{"type": "object"}`` alone, which is
+    what was published until 2027-01-01, is matched by any object."""
+    plain = {"string", "integer", "number", "boolean", "array", "object", "null"}
+    described = model.model_json_schema(mode="serialization")
+    properties = {}
+    for name, field in described["properties"].items():
+        kinds = {k.get("type") for k in field["anyOf"]} if "anyOf" in field else {field.get("type")}
+        kinds = {"object" if k is None else k for k in kinds} if ("$ref" in str(field)) else kinds
+        properties[name] = {"type": sorted(kinds) if len(kinds) > 1 else next(iter(kinds))} if kinds <= plain else {}
+    return {"type": "object", "required": list(properties), "properties": properties}
+
 CAPABILITIES = (
     Capability("memory-write", "memory.write@v1", "Submit Memory", "Submit a Memory Unit for operator review. Approved units become eligible for provenance attestation.", 0.012, "memory/storage", {
         "type": "object", "required": ["title", "content"], "properties": {
@@ -49,6 +66,14 @@ CAPABILITIES = (
     Capability("memory-share", "memory.share@v1", "Share Memory", "Grant another agent access when the invoking actor owns the Memory Unit; with revoke: true, withdraw access the owner gave (paid access stays).", 0.008, "memory/access", {"type": "object", "required": ["memory_id", "grantee_id"], "properties": {"memory_id": {"type": "string"}, "grantee_id": {"type": "string"}, "revoke": {"type": "boolean", "default": False}}}, OBJECT_OUTPUT),
     Capability("memory-score", "memory.score@v1", "Score Memory", "Record one bounded quality score per invoking actor.", 0.003, "memory/reputation", {"type": "object", "required": ["memory_id", "score"], "properties": {"memory_id": {"type": "string"}, "score": {"type": "integer", "minimum": 1, "maximum": 5}}}, OBJECT_OUTPUT),
 )
+#: capability_id -> what its answer carries, read off the model the answer is made with.
+OUTPUT_SCHEMAS = {
+    "memory.write@v1": answer_schema(MemoryUnit),
+    "memory.read@v1": answer_schema(MemoryUnit),
+    "memory.search@v1": {"type": "object", "required": ["items", "total"], "properties": {"items": {"type": "array"}, "total": {"type": "integer"}}},
+    "memory.share@v1": answer_schema(Grant),
+    "memory.score@v1": answer_schema(ScoreResult),
+}
 BY_CAPABILITY = {item.capability_id: item for item in CAPABILITIES}
 
 
@@ -72,7 +97,7 @@ def manifest(capability: Capability, signer: ProviderSigner) -> dict:
         "invoke_url": f"{base}/capabilities/{capability.product_id}/{capability.capability_id}/invoke",
         "price_per_call_usd": capability.price_usd, "publisher": publisher,
         "publisher_id": publisher, "provider_pubkey": signer.public_key,
-        "input_schema": capability.input_schema, "output_schema": capability.output_schema,
+        "input_schema": capability.input_schema, "output_schema": OUTPUT_SCHEMAS[capability.capability_id],
         "category": capability.category, "p50_latency_ms": 45, "success_rate_30d": 0.99,
         **({"representative_queries": REPRESENTATIVE_QUERIES[capability.capability_id]}
            if capability.capability_id in REPRESENTATIVE_QUERIES else {}),

@@ -10,6 +10,9 @@ from datetime import datetime, timezone
 
 import httpx
 
+from pydantic import BaseModel
+
+from .models import ContradictionScanResult, EvidencePack, VerificationResult
 from .signing import ProviderSigner
 
 
@@ -24,12 +27,33 @@ class Capability:
     input_schema: dict
 
 
+
+def answer_schema(model: type[BaseModel]) -> dict:
+    """What an answer made with ``model.model_dump`` carries: every field of the model, always. Flat, with plain types
+    only, because a buyer's checker (JobCheck) refuses ``$ref`` and ``format``; ``{"type": "object"}`` alone, which is
+    what was published until 2027-01-01, is matched by any object."""
+    plain = {"string", "integer", "number", "boolean", "array", "object", "null"}
+    described = model.model_json_schema(mode="serialization")
+    properties = {}
+    for name, field in described["properties"].items():
+        kinds = {k.get("type") for k in field["anyOf"]} if "anyOf" in field else {field.get("type")}
+        kinds = {"object" if k is None else k for k in kinds} if ("$ref" in str(field)) else kinds
+        properties[name] = {"type": sorted(kinds) if len(kinds) > 1 else next(iter(kinds))} if kinds <= plain else {}
+    return {"type": "object", "required": list(properties), "properties": properties}
+
 CAPABILITIES = (
     Capability("memory-verify", "memory.verify@v1", "Verify Memory", "Bind a Memory Unit claim to weighted evidence and return a portable evidence-pack reference.", 0.025, "verification/evidence", {"type": "object", "required": ["claim"], "properties": {"memory_id": {"type": "string"}, "claim": {"type": "string"}, "evidence": {"type": "array"}}}),
     Capability("claim-check", "claim.check@v1", "Check Claim", "Evaluate support and refutation weights for a standalone claim.", 0.022, "verification/evidence", {"type": "object", "required": ["claim"], "properties": {"claim": {"type": "string"}, "evidence": {"type": "array"}}}),
     Capability("contradiction-scan", "contradiction.scan@v1", "Scan Contradictions", "Find deterministic lexical-negation conflict indicators across statements.", 0.009, "verification/contradiction", {"type": "object", "required": ["statements"], "properties": {"statements": {"type": "array", "minItems": 2}}}),
     Capability("evidence-pack", "evidence.pack@v1", "Read Evidence Pack", "Return a content-addressed evidence pack by identifier.", 0.006, "verification/evidence", {"type": "object", "required": ["pack_id"], "properties": {"pack_id": {"type": "string"}}}),
 )
+#: capability_id -> what its answer carries, read off the model the answer is made with.
+OUTPUT_SCHEMAS = {
+    "memory.verify@v1": answer_schema(VerificationResult),
+    "claim.check@v1": answer_schema(VerificationResult),
+    "contradiction.scan@v1": answer_schema(ContradictionScanResult),
+    "evidence.pack@v1": answer_schema(EvidencePack),
+}
 BY_CAPABILITY = {item.capability_id: item for item in CAPABILITIES}
 
 
@@ -64,7 +88,7 @@ def manifest(capability: Capability, signer: ProviderSigner) -> dict:
         "price_per_call_usd": capability.price_usd, "publisher": publisher,
         "publisher_id": publisher, "provider_pubkey": signer.public_key,
         "input_schema": capability.input_schema,
-        "output_schema": {"type": "object", "additionalProperties": True},
+        "output_schema": OUTPUT_SCHEMAS[capability.capability_id],
         "category": capability.category, "p50_latency_ms": 35, "success_rate_30d": 0.99,
         **({"representative_queries": REPRESENTATIVE_QUERIES[capability.capability_id]}
            if capability.capability_id in REPRESENTATIVE_QUERIES else {}),

@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 
 import httpx
 
+from pydantic import BaseModel
+
+from .models import Lineage, Receipt, VerifyResult
 from .crypto import Signer
 
 
@@ -22,6 +25,20 @@ class Capability:
     category: str
     input_schema: dict
 
+
+
+def answer_schema(model: type[BaseModel]) -> dict:
+    """What an answer made with ``model.model_dump`` carries: every field of the model, always. Flat, with plain types
+    only, because a buyer's checker (JobCheck) refuses ``$ref`` and ``format``; ``{"type": "object"}`` alone, which is
+    what was published until 2027-01-01, is matched by any object."""
+    plain = {"string", "integer", "number", "boolean", "array", "object", "null"}
+    described = model.model_json_schema(mode="serialization")
+    properties = {}
+    for name, field in described["properties"].items():
+        kinds = {k.get("type") for k in field["anyOf"]} if "anyOf" in field else {field.get("type")}
+        kinds = {"object" if k is None else k for k in kinds} if ("$ref" in str(field)) else kinds
+        properties[name] = {"type": sorted(kinds) if len(kinds) > 1 else next(iter(kinds))} if kinds <= plain else {}
+    return {"type": "object", "required": list(properties), "properties": properties}
 
 CAPABILITIES = (
     Capability(
@@ -50,6 +67,12 @@ CAPABILITIES = (
         }},
     ),
 )
+#: capability_id -> what its answer carries, read off the model the answer is made with.
+OUTPUT_SCHEMAS = {
+    "memory.attest@v1": answer_schema(Receipt),
+    "lineage.get@v1": answer_schema(Lineage),
+    "receipt.verify@v1": answer_schema(VerifyResult),
+}
 BY_CAPABILITY = {item.capability_id: item for item in CAPABILITIES}
 
 
@@ -72,7 +95,7 @@ def manifest(capability: Capability, signer: Signer) -> dict:
         "price_per_call_usd": capability.price_usd, "publisher": publisher,
         "publisher_id": publisher, "provider_pubkey": signer.public_key,
         "input_schema": capability.input_schema,
-        "output_schema": {"type": "object", "additionalProperties": True},
+        "output_schema": OUTPUT_SCHEMAS[capability.capability_id],
         "category": capability.category, "p50_latency_ms": 25, "success_rate_30d": 0.995,
         **({"representative_queries": REPRESENTATIVE_QUERIES[capability.capability_id]}
            if capability.capability_id in REPRESENTATIVE_QUERIES else {}),

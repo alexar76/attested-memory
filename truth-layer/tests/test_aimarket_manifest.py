@@ -17,3 +17,15 @@ def test_no_or_malformed_payout_address_is_left_out(tmp_path, monkeypatch):
     assert "payout_address" not in manifest(BY_CAPABILITY["claim.check@v1"], signer)
     monkeypatch.setenv("AIMARKET_PAYOUT_ADDRESS", "not-a-wallet")
     assert "payout_address" not in manifest(BY_CAPABILITY["claim.check@v1"], signer)
+
+
+def test_answers_carry_what_the_schema_requires():
+    from truth_layer import aimarket
+    from truth_layer.engine import scan_contradictions, verify
+    from truth_layer.models import VerifyRequest
+
+    pack = verify(VerifyRequest.model_validate({"claim": "water boils at 100 C at sea level"}))
+    for capability, answer in (("claim.check@v1", pack.result), ("evidence.pack@v1", pack),
+                               ("contradiction.scan@v1", scan_contradictions(["the door is open", "the door is not open"]))):
+        assert set(aimarket.OUTPUT_SCHEMAS[capability]["required"]) == set(answer.model_dump(mode="json"))
+    assert set(aimarket.OUTPUT_SCHEMAS) == set(aimarket.BY_CAPABILITY)
